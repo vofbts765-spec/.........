@@ -1,0 +1,255 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ------------------------------------------------------------
+    // Identity and shared helpers
+    // ------------------------------------------------------------
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function verifiedMember() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Exactly one fixed administrator for this Media Hub.
+    function isAdmin() {
+      return verifiedMember()
+        && request.auth.uid == "3xQYchNcQEVx8USffLaVAzcn8N72";
+    }
+
+    function owns(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function commentPath(commentId) {
+      return /databases/$(database)/documents/comments/$(commentId);
+    }
+
+    function reactionPath(commentId, uid) {
+      return /databases/$(database)/documents/comments/$(commentId)/reactions/$(uid);
+    }
+
+    function isActiveMember() {
+      return verifiedMember()
+        && exists(userPath(request.auth.uid))
+        && get(userPath(request.auth.uid)).data.status == "active";
+    }
+
+    function validDisplayName(value) {
+      return value is string && value.size() >= 1 && value.size() <= 50;
+    }
+
+    function validCommentText(value) {
+      return value is string && value.size() >= 1 && value.size() <= 2000;
+    }
+
+    // The reaction record and the counter change must be part of the SAME
+    // Firestore transaction. This prevents a client from editing counters
+    // independently or voting more than once per comment.
+    function reactionTransitionMatches(commentId, uid) {
+      let cPath = commentPath(commentId);
+      let rPath = reactionPath(commentId, uid);
+      let beforeType = exists(rPath) ? get(rPath).data.type : "none";
+      let afterType = existsAfter(rPath) ? getAfter(rPath).data.type : "none";
+      let beforeComment = get(cPath).data;
+      let afterComment = getAfter(cPath).data;
+      let beforeLikes = beforeComment.get("likeCount", 0);
+      let beforeDislikes = beforeComment.get("dislikeCount", 0);
+      let afterLikes = afterComment.get("likeCount", 0);
+      let afterDislikes = afterComment.get("dislikeCount", 0);
+
+      return exists(cPath)
+        && existsAfter(cPath)
+        && beforeComment.status == "visible"
+        && afterComment.status == "visible"
+        && beforeType != afterType
+        && afterType in ["none", "like", "dislike"]
+        && afterLikes == beforeLikes
+          + (afterType == "like" ? 1 : 0)
+          - (beforeType == "like" ? 1 : 0)
+        && afterDislikes == beforeDislikes
+          + (afterType == "dislike" ? 1 : 0)
+          - (beforeType == "dislike" ? 1 : 0);
+    }
+
+    // ------------------------------------------------------------
+    // Member profiles
+    // users/{uid}
+    // ------------------------------------------------------------
+
+    match /users/{userId} {
+      // Members can read only their own profile. Admin can read all profiles.
+      allow get: if isAdmin() || owns(userId);
+      allow list: if isAdmin();
+
+      // Registration is intentionally simple. The authenticated UID must
+      // own the document and the role/status is always a normal active member.
+      // Email verification is required later for comments and reactions.
+      allow create: if owns(userId)
+        && request.resource.data.keys().hasOnly([
+          "uid", "email", "displayName", "status", "createdAt", "updatedAt"
+        ])
+        && request.resource.data.keys().hasAll([
+          "uid", "email", "displayName", "status"
+        ])
+        && request.resource.data.uid == userId
+        && request.resource.data.email == request.auth.token.email
+        && validDisplayName(request.resource.data.displayName)
+        && request.resource.data.status == "active";
+
+      // Members can edit basic identity fields only. They cannot set their
+      // own status, grant themselves roles, or alter someone else's profile.
+      allow update: if (
+          owns(userId)
+          && request.resource.data.uid == userId
+          && request.resource.data.email == request.auth.token.email
+          && validDisplayName(request.resource.data.displayName)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["email", "displayName", "updatedAt"])
+        ) || (
+          isAdmin()
+          && userId != "3xQYchNcQEVx8USffLaVAzcn8N72"
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["status", "updatedAt"])
+          && request.resource.data.status in ["active", "suspended"]
+        );
+
+      // Members cannot delete profiles. Admin cannot delete the fixed Admin profile.
+      allow delete: if isAdmin()
+        && userId != "3xQYchNcQEVx8USffLaVAzcn8N72";
+    }
+
+    // No other Admin accounts or writable Admin documents.
+    match /admins/{documentId} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------
+    // Media
+    // media/{mediaId}
+    // ------------------------------------------------------------
+
+    match /media/{mediaId} {
+      // Public pages must query status == "published".
+      allow get, list: if isAdmin() || resource.data.status == "published";
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ------------------------------------------------------------
+    // Categories
+    // categories/{categoryId}
+    // ------------------------------------------------------------
+
+    match /categories/{categoryId} {
+      // Active category names are public metadata.
+      allow get, list: if isAdmin() || resource.data.active == true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ------------------------------------------------------------
+    // Comments and per-member reactions
+    // comments/{commentId}
+    // comments/{commentId}/reactions/{uid}
+    // ------------------------------------------------------------
+
+    match /comments/{commentId} {
+      // Public users can read only visible comments. Public queries must
+      // include status == "visible"; Admin can read all comments.
+      allow get, list: if isAdmin() || resource.data.status == "visible";
+
+      allow create: if isActiveMember()
+        && request.resource.data.keys().hasOnly([
+          "mediaId", "uid", "displayName", "text", "status",
+          "likeCount", "dislikeCount", "createdAt", "updatedAt"
+        ])
+        && request.resource.data.keys().hasAll([
+          "mediaId", "uid", "displayName", "text", "status",
+          "likeCount", "dislikeCount", "createdAt", "updatedAt"
+        ])
+        && request.resource.data.mediaId is string
+        && request.resource.data.mediaId.size() > 0
+        && request.resource.data.uid == request.auth.uid
+        && validDisplayName(request.resource.data.displayName)
+        && validCommentText(request.resource.data.text)
+        && request.resource.data.status == "visible"
+        && request.resource.data.likeCount == 0
+        && request.resource.data.dislikeCount == 0
+        && exists(/databases/$(database)/documents/media/$(request.resource.data.mediaId))
+        && get(/databases/$(database)/documents/media/$(request.resource.data.mediaId)).data.status == "published";
+
+      // Admin moderation, or member editing only their own visible comment.
+      // Likes/dislikes are updated only through the atomic reaction transaction below.
+      allow update: if (
+          isAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["status", "moderatedAt", "moderatedBy"])
+          && request.resource.data.status in ["visible", "hidden"]
+          && request.resource.data.moderatedBy == request.auth.uid
+        ) || (
+          isActiveMember()
+          && resource.data.uid == request.auth.uid
+          && resource.data.status == "visible"
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["text", "updatedAt"])
+          && validCommentText(request.resource.data.text)
+        ) || (
+          isActiveMember()
+          && resource.data.status == "visible"
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["likeCount", "dislikeCount"])
+          && reactionTransitionMatches(commentId, request.auth.uid)
+        );
+
+      allow delete: if isAdmin() || (
+        isActiveMember()
+        && resource.data.uid == request.auth.uid
+        && resource.data.status == "visible"
+      );
+
+      // Each member has exactly one private reaction document per comment.
+      // Public readers see aggregate counters on the comment, not voter UIDs.
+      match /reactions/{userId} {
+        allow get: if isAdmin() || owns(userId);
+        allow list: if false;
+
+        allow create, update: if isActiveMember()
+          && owns(userId)
+          && request.resource.data.keys().hasOnly(["uid", "type", "updatedAt"])
+          && request.resource.data.keys().hasAll(["uid", "type"])
+          && request.resource.data.uid == userId
+          && request.resource.data.type in ["like", "dislike"]
+          && exists(commentPath(commentId))
+          && get(commentPath(commentId)).data.status == "visible"
+          && reactionTransitionMatches(commentId, userId);
+
+        allow delete: if isActiveMember()
+          && owns(userId)
+          && resource.data.uid == userId
+          && exists(commentPath(commentId))
+          && get(commentPath(commentId)).data.status == "visible"
+          && reactionTransitionMatches(commentId, userId);
+      }
+    }
+
+    // ------------------------------------------------------------
+    // Homepage settings
+    // settings/homepage
+    // ------------------------------------------------------------
+
+    match /settings/{settingId} {
+      allow get: if settingId == "homepage";
+      allow list: if false;
+      allow create, update, delete: if isAdmin() && settingId == "homepage";
+    }
+
+    // Every collection not explicitly matched above is denied.
+  }
+}
