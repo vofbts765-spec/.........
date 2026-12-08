@@ -1,0 +1,121 @@
+/* CyberAlfa portfolio — shared 3D particle atmosphere.
+   Based on the animated Media Hub background; visual-only layer.
+   Existing CMS color controls and page interactions remain in place. */
+
+html {
+  background-color: var(--bg, #050607) !important;
+  background-image:
+    radial-gradient(ellipse at 18% 12%, rgba(52, 211, 153, .075), transparent 42%),
+    radial-gradient(ellipse at 84% 76%, rgba(6, 95, 70, .10), transparent 46%),
+    radial-gradient(ellipse at 52% 48%, rgba(183, 255, 67, .025), transparent 58%) !important;
+  background-attachment: fixed;
+}
+
+html[data-site-theme="light"] {
+  background-color: var(--bg, #f3f7f3) !important;
+  background-image:
+    radial-gradient(ellipse at 18% 12%, rgba(52, 160, 116, .09), transparent 42%),
+    radial-gradient(ellipse at 84% 76%, rgba(80, 130, 103, .06), transparent 46%),
+    radial-gradient(ellipse at 52% 48%, rgba(57, 125, 19, .035), transparent 58%) !important;
+}
+
+/* Keep the document transparent so the fixed particle canvas can sit behind it. */
+html body,
+html[data-site-theme] body:not(.cyberalfa-force-solid-background) {
+  position: relative;
+  isolation: isolate;
+  background: transparent !important;
+}
+
+#cyberalfa-3d-background {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: .94;
+  contain: strict;
+}
+
+html[data-site-theme="light"] #cyberalfa-3d-background {
+  opacity: .19;
+  filter: saturate(.72);
+}
+
+/* Keep the CMS-configurable background video available as a very subtle
+   underlay. The particle scene is the primary background. */
+#bg-video {
+  z-index: -2 !important;
+  opacity: .055 !important;
+  filter: saturate(.28) contrast(1.04) brightness(.42) !important;
+}
+
+html[data-site-theme="light"] #bg-video {
+  opacity: .025 !important;
+  filter: saturate(.20) brightness(1.2) !important;
+}
+
+/* The old dark video wash would obscure the new particle layer. */
+.video-overlay {
+  display: none !important;
+}
+
+/* Glass-like surfaces let a little of the 3D field show through while still
+   honoring the active CMS-selected panel/card colors. */
+html[data-site-theme] body .nav,
+html[data-site-theme] body .terminal,
+html[data-site-theme] body .terminal-bar,
+html[data-site-theme] body .hosting-preview,
+html[data-site-theme] body .review-section {
+  background: color-mix(in srgb, var(--panel, #0a0d0e) 88%, transparent) !important;
+  -webkit-backdrop-filter: blur(13px);
+  backdrop-filter: blur(13px);
+}
+
+html[data-site-theme] body main .qual-card,
+html[data-site-theme] body main #skills .skill-grid article,
+html[data-site-theme] body main #research .thesis-card,
+html[data-site-theme] body main #project .project,
+html[data-site-theme] body main .toolkit-showcase {
+  background: color-mix(in srgb, var(--cms-card-bg, var(--panel, #0a0d0e)) 87%, transparent) !important;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+html[data-site-theme="light"] body .nav,
+html[data-site-theme="light"] body .terminal,
+html[data-site-theme="light"] body .terminal-bar,
+html[data-site-theme="light"] body .hosting-preview,
+html[data-site-theme="light"] body .review-section {
+  background: color-mix(in srgb, var(--panel, #ffffff) 94%, transparent) !important;
+}
+
+html[data-site-theme="light"] body main .qual-card,
+html[data-site-theme="light"] body main #skills .skill-grid article,
+html[data-site-theme="light"] body main #research .thesis-card,
+html[data-site-theme="light"] body main #project .project,
+html[data-site-theme="light"] body main .toolkit-showcase {
+  background: color-mix(in srgb, var(--cms-card-bg, var(--panel, #ffffff)) 95%, transparent) !important;
+}
+
+@media (max-width: 700px) {
+  #cyberalfa-3d-background { opacity: .78; }
+  html[data-site-theme="light"] #cyberalfa-3d-background { opacity: .14; }
+  html[data-site-theme] body .nav,
+  html[data-site-theme] body .terminal,
+  html[data-site-theme] body main .qual-card,
+  html[data-site-theme] body main #skills .skill-grid article,
+  html[data-site-theme] body main #research .thesis-card,
+  html[data-site-theme] body main #project .project,
+  html[data-site-theme] body main .toolkit-showcase {
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #cyberalfa-3d-background { opacity: .50; }
+  html[data-site-theme="light"] #cyberalfa-3d-background { opacity: .12; }
+}
